@@ -49,7 +49,7 @@ for (const f of jsons) {
 
 // 3. href/src locales en los HTML estáticos deben existir bajo sitio/.
 // Se ignoran las rutas que responde el worker en servidor.
-const rutasWorker = new Set(['/', '/servicios/', '/agendar/', '/contacto/', '/privacidad/', '/creditos/', '/admin/']);
+const rutasWorker = new Set(['/', '/servicios/', '/fallas/', '/cobertura/', '/preguntas-frecuentes/', '/agendar/', '/contacto/', '/privacidad/', '/creditos/', '/admin/']);
 for (const html of ['sitio/index.html', 'sitio/admin/index.html']) {
   const texto = readFileSync(join(raiz, html), 'utf8');
   for (const m of texto.matchAll(/(?:href|src)\s*=\s*["']([^"']+)["']/gi)) {
@@ -139,8 +139,10 @@ for (const html of ['sitio/index.html', 'sitio/admin/index.html']) {
   });
 }
 
-for (const { linea, texto } of cadenasJS(readFileSync(join(raiz, 'src/render.js'), 'utf8'))) {
-  if (rayas.test(texto)) errores.push(`raya larga en cadena de src/render.js:${linea}`);
+for (const archivo of ['src/render.js', 'src/worker.js']) {
+  for (const { linea, texto } of cadenasJS(readFileSync(join(raiz, archivo), 'utf8'))) {
+    if (rayas.test(texto)) errores.push(`raya larga en cadena de ${archivo}:${linea}`);
+  }
 }
 
 if (errores.length) {
@@ -149,3 +151,5 @@ if (errores.length) {
   process.exit(1);
 }
 console.log(`comprobar OK: ${js.length} archivos JS, ${jsons.length} JSON/manifest, enlaces locales y rayas largas`);
+
+await import('./comprobar-seo.mjs');

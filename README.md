@@ -123,7 +123,7 @@ Referencias: [API de envío](https://developers.cloudflare.com/email-service/api
 
 ## Comprobaciones y límites
 
-`npm run check` (`scripts/comprobar.mjs`, Node 22 sin dependencias) revisa la sintaxis de todos los `.js`/`.mjs`, que el JSON y los manifests de `sitio/` parseen, que los `href`/`src` locales de los HTML apunten a archivos existentes y que no haya rayas largas en `contenido.json` ni en las cadenas de `src/render.js`. El workflow «Comprobar ZÉROK» corre esa revisión y un `wrangler deploy --dry-run` en cada PR y push a `main`, sin credenciales de Cloudflare.
+`npm run check` (`scripts/comprobar.mjs`, Node 22 sin dependencias) revisa la sintaxis de todos los `.js`/`.mjs`, que el JSON y los manifests de `sitio/` parseen, que los `href`/`src` locales de los HTML apunten a archivos existentes y que no haya rayas largas en `contenido.json` ni en las cadenas de `src/render.js` y `src/worker.js`. Además, `scripts/comprobar-seo.mjs` comprueba el HTML SSR de servicios, fallas, cobertura y preguntas frecuentes, las respuestas AEO de 40 a 60 palabras, schema, enlaces locales, sitemap, robots y `llms.txt` con `GET` y `HEAD`. El workflow «Comprobar ZÉROK» corre esa revisión y un `wrangler deploy --dry-run` en cada PR y push a `main`, sin credenciales de Cloudflare.
 
 Evidencia previa al PR #4: agenda comprobada en Preview local con Wrangler usando datos ficticios, con validación, confirmación manual, visita realizada, seguimiento a 14 días y cierre del llamado. Ese pase no verifica el rediseño y las interacciones incorporadas por el PR #4.
 

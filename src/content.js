@@ -1,4 +1,4 @@
-import defaults from '../sitio/contenido.json';
+import defaults from '../sitio/contenido.json' with { type: 'json' };
 import { MAX_CONTENT_BYTES, CONTENT_SIZE_ERROR } from '../sitio/js/limites.js';
 
 export { defaults };
