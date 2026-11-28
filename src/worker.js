@@ -1,6 +1,6 @@
 import { Admin, json } from './admin.js';
 import { readContent, published } from './content.js';
-import { header, footer, page, structured, llmsTxt, agendar, agendaLista, altOf } from './render.js';
+import { header, footer, page, structured, llmsTxt, agendar, agendaLista, altOf, fallasActivas } from './render.js';
 import { equipos, limpiar, validarReserva, construirOferta, generarIcs, rangoHora } from './agenda.js';
 
 export { Admin };
@@ -53,8 +53,23 @@ const apex = env => { try { return env.SITE_URL ? new URL(env.SITE_URL) : null; 
 
 // Crawlers de motores de IA declarados explícitamente (GEO): pueden leer el sitio público,
 // nunca el panel ni la API. `User-agent: *` ya los permitía; la lista deja la intención explícita.
-const botsIA = ['GPTBot', 'OAI-SearchBot', 'ChatGPT-User', 'ClaudeBot', 'Claude-User', 'Claude-SearchBot', 'PerplexityBot', 'Perplexity-User', 'Google-Extended', 'Applebot-Extended', 'meta-externalagent', 'Amazonbot', 'DuckAssistBot'];
+const botsIA = ['GPTBot', 'OAI-SearchBot', 'ChatGPT-User', 'ClaudeBot', 'Claude-User', 'Claude-SearchBot', 'PerplexityBot', 'Perplexity-User', 'Google-Extended', 'Applebot-Extended', 'meta-externalagent', 'Amazonbot', 'DuckAssistBot', 'CCBot'];
 const robotsTxt = origin => `User-agent: *\nDisallow: /admin/\nDisallow: /api/\n\n${botsIA.map(b => `User-agent: ${b}\nDisallow: /admin/\nDisallow: /api/`).join('\n\n')}\n\nSitemap: ${origin}/sitemap.xml\n`;
+const textResponse = (request, body, contentType) => new Response(request.method === 'HEAD' ? null : body, { headers: { 'content-type': contentType, 'cache-control': 'no-cache' } });
+
+export function sitemapXml(data, origin) {
+  const fallas = fallasActivas(data);
+  const entradas = [
+    ['/', ''], ['/servicios/', ''], ...data.servicios.map(s => [`/servicios/${s.id}/`, '']),
+    ...(fallas.length ? [['/fallas/', '']] : []), ...fallas.map(f => [`/fallas/${f.id}/`, '']),
+    ['/cobertura/', ''], ['/preguntas-frecuentes/', ''],
+    ...(data.agenda ? [['/agendar/', '']] : []), ['/contacto/', ''],
+    ...(data.productos.length ? [['/precios/', '']] : []),
+    ...(data.blog.length ? [['/blog/', ''], ...data.blog.map(p => [`/blog/${p.slug}/`, p.fecha])] : [])
+  ];
+  // Solo las entradas del blog tienen una fecha real de publicación disponible.
+  return `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${entradas.map(([p, mod]) => `<url><loc>${new URL(p, origin).href}</loc>${mod ? `<lastmod>${mod}</lastmod>` : ''}</url>`).join('')}</urlset>`;
+}
 
 const objeto = env => env.ADMIN.get(env.ADMIN.idFromName('zerok-admin'));
 const interno = (env, path, init) => objeto(env).fetch(new Request(`https://zerok.internal/interno/${path}`, init));
@@ -175,13 +190,9 @@ async function handle(request, env) {
   const indexing = env.PUBLIC_INDEXING === 'true' && !!site && url.origin === site.origin;
   // IndexNow (Bing, Yandex y otros): la clave es pública y se sirve en la raíz para probar la propiedad del dominio.
   if (env.INDEXNOW_KEY && path === `/${env.INDEXNOW_KEY}.txt`) return new Response(env.INDEXNOW_KEY, { headers: { 'content-type': 'text/plain; charset=utf-8' } });
-  if (path === '/robots.txt') return new Response(indexing ? robotsTxt(origin) : 'User-agent: *\nDisallow: /\n', { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-cache' } });
-  if (path === '/sitemap.xml') {
-    // Prioridad y frecuencia por tipo de página; lastmod solo donde hay fecha real de contenido.
-    const entradas = [['/', '1.0', 'weekly', ''], ['/servicios/', '0.9', 'monthly', ''], ...data.servicios.map(s => [`/servicios/${s.id}/`, '0.8', 'monthly', '']), ...(data.agenda ? [['/agendar/', '0.9', 'monthly', '']] : []), ['/contacto/', '0.7', 'yearly', ''], ...(data.productos.length ? [['/precios/', '0.6', 'monthly', '']] : []), ...(data.blog.length ? [['/blog/', '0.6', 'weekly', ''], ...data.blog.map(p => [`/blog/${p.slug}/`, '0.5', 'yearly', p.fecha])] : [])];
-    return new Response(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${entradas.map(([p, prioridad, frecuencia, mod]) => `<url><loc>${new URL(p, origin).href}</loc>${mod ? `<lastmod>${mod}</lastmod>` : ''}<changefreq>${frecuencia}</changefreq><priority>${prioridad}</priority></url>`).join('')}</urlset>`, { headers: { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'no-cache' } });
-  }
-  if (path === '/llms.txt') return new Response(llmsTxt(data, origin), { headers: { 'content-type': 'text/markdown; charset=utf-8', 'cache-control': 'no-cache' } });
+  if (path === '/robots.txt') return textResponse(request, indexing ? robotsTxt(origin) : 'User-agent: *\nDisallow: /\n', 'text/plain; charset=utf-8');
+  if (path === '/sitemap.xml') return textResponse(request, sitemapXml(data, origin), 'application/xml; charset=utf-8');
+  if (path === '/llms.txt') return textResponse(request, llmsTxt(data, origin), 'text/markdown; charset=utf-8');
   if (path === '/llms-full.txt') return Response.redirect(new URL('/llms.txt', url), 308);
   if (path === '/agendar/calendario.ics' && data.agenda) {
     const dia = url.searchParams.get('dia') || '';

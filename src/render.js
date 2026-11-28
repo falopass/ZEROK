@@ -38,6 +38,19 @@ const hours = g => {
   if (!g.horarioConfirmado) return 'Atención de lunes a sábado';
   return cierreSab(g) !== g.cierra ? `Lunes a viernes, ${esc(g.abre)} a ${esc(g.cierra)}<br>Sábado, ${esc(g.abre)} a ${esc(cierreSab(g))}` : `Lunes a sábado, ${esc(g.abre)} a ${esc(g.cierra)}`;
 };
+const hoursText = g => {
+  if (!g.horarioConfirmado) return 'de lunes a sábado';
+  return cierreSab(g) !== g.cierra
+    ? `de lunes a viernes de ${g.abre} a ${g.cierra} y sábado de ${g.abre} a ${cierreSab(g)}`
+    : `de lunes a sábado de ${g.abre} a ${g.cierra}`;
+};
+const openingHours = g => g.horarioConfirmado ? [
+  { '@type': 'OpeningHoursSpecification', dayOfWeek: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'], opens: g.abre, closes: g.cierra },
+  { '@type': 'OpeningHoursSpecification', dayOfWeek: 'Saturday', opens: g.abre, closes: cierreSab(g) }
+] : [];
+const areaServed = g => [...new Set([...g.cobertura, 'Región de Los Lagos'])].map(name => ({ '@type': 'Place', name }));
+const listaTexto = items => items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} y ${items.at(-1)}`;
+const minuscula = text => text ? text.charAt(0).toLowerCase() + text.slice(1) : '';
 const servicioEquipo = { 'emergencias': 'Otro equipo', 'refrigeradores-y-vitrinas': 'Refrigerador', 'aire-acondicionado': 'Aire acondicionado', 'aire-acondicionado-automotriz': 'Aire acondicionado de auto', 'lavadoras-y-secadoras': 'Lavadora o secadora', 'calefones-y-calefaccion': 'Calefón o calefacción', 'equipos-comerciales': 'Equipo comercial' };
 const serviceMessage = (data, s) => data.agenda ? `/agendar/${servicioEquipo[s.id] ? `?equipo=${encodeURIComponent(servicioEquipo[s.id])}` : ''}` : wa(data.general, `Hola ZÉROK, quisiera agendar una visita para ${s.titulo.toLowerCase()}.`);
 const money = value => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(value);
@@ -55,10 +68,38 @@ const fotoDe = s => s.foto || library(servicioFoto[s.id]) || '';
 const fallasDe = s => s.fallas.length ? s.fallas : s.id === 'emergencias'
   ? ['Fugas de gas', 'Cambio de motores', 'Problemas de enfriamiento', 'Ruidos extraños']
   : (sintomas[servicioEquipo[s.id]] || []).filter(f => !tramites.has(f));
+// Solo las cuatro fallas confirmadas tienen URL propia. Las relaciones salen del contenido
+// publicado y de los síntomas que ya ofrece el selector, nunca de especialidades supuestas.
+export const fallasReales = [
+  { id: 'fuga-de-gas', titulo: 'Fugas de gas', textos: ['Fugas de gas', 'Fuga de gas'] },
+  { id: 'no-enfria', titulo: 'Problemas de enfriamiento', textos: ['Problemas de enfriamiento', 'No enfría', 'No enfría bien', 'No enfría o no calienta'] },
+  { id: 'cambio-de-motor', titulo: 'Cambio de motores', textos: ['Cambio de motores', 'Cambio de motor'] },
+  { id: 'ruidos-extranos', titulo: 'Ruidos extraños', textos: ['Ruidos extraños', 'Hace un ruido extraño', 'Hace un ruido', 'Ruido o vibración'] }
+];
+const normalizar = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+export const serviciosFalla = (data, falla) => data.servicios.filter(s => fallasDe(s).some(f => falla.textos.some(t => normalizar(t) === normalizar(f))));
+export const fallasActivas = data => fallasReales.map(falla => ({ ...falla, servicios: serviciosFalla(data, falla) })).filter(falla => falla.servicios.length);
 const serviceSection = (data, s, detalle = false) => {
   const foto = fotoDe(s);
   const fallas = fallasDe(s);
-  return `<section id="${s.id}" class="service-detail section${detalle ? ' es-unica' : ''}"><div>${detalle ? '' : `<h2 data-reveal>${esc(s.titulo)}</h2>`}<p>${esc(s.resumen)}</p>${s.equipos && !repite(s) ? `<h3>Equipos</h3><p>${esc(s.equipos)}</p>` : ''}${fallas.length ? `<h3>Fallas que atendemos</h3><ul>${fallas.map(f => `<li>${esc(f)}</li>`).join('')}</ul>` : ''}${link(serviceMessage(data, s), 'Agendar visita')}${detalle ? '' : link(`/servicios/${s.id}/`, 'Más sobre este servicio', 'text-button')}</div>${detalle ? '' : photo(foto, altOf(foto, s.titulo), 'foto-revela')}</section>`;
+  const activas = fallasActivas(data);
+  const fallaHtml = f => {
+    const relacionada = activas.find(falla => falla.textos.some(t => normalizar(t) === normalizar(f)));
+    return relacionada ? `<a href="/fallas/${relacionada.id}/">${esc(f)}</a>` : esc(f);
+  };
+  return `<section id="${s.id}" class="service-detail section${detalle ? ' es-unica' : ''}"><div>${detalle ? '' : `<h2 data-reveal>${esc(s.titulo)}</h2>`}<p>${esc(s.resumen)}</p>${s.equipos && !repite(s) ? `<h3>Equipos</h3><p>${esc(s.equipos)}</p>` : ''}${fallas.length ? `<h3>Fallas que atendemos</h3><ul>${fallas.map(f => `<li>${fallaHtml(f)}</li>`).join('')}</ul>` : ''}${detalle ? '' : link(serviceMessage(data, s), 'Agendar visita')}${detalle ? '' : link(`/servicios/${s.id}/`, `${s.titulo} en Osorno`, 'text-button')}</div>${detalle ? '' : photo(foto, altOf(foto, s.titulo), 'foto-revela')}</section>`;
+};
+const serviceAnswer = (data, s) => {
+  const fallas = fallasDe(s).slice(0, 3).map(minuscula);
+  const equipos = minuscula(s.equipos || 'Equipos de tu casa o negocio');
+  const sintomasTexto = fallas.length ? `Las fallas incluyen ${listaTexto(fallas)}.` : 'Al agendar, describe la falla que observas en tu equipo.';
+  return `ZÉROK atiende ${minuscula(s.titulo)} a domicilio en Osorno y sectores de la Región de Los Lagos. Revisa ${equipos}. ${sintomasTexto} La atención es ${hoursText(data.general)}.`;
+};
+const serviceDetail = (data, s) => {
+  const pasos = data.agenda
+    ? ['Eliges el equipo y describes la falla.', 'Seleccionas un día disponible y un bloque de 1 hora.', 'Dejas la dirección, el sector y tus datos de contacto.', 'ZÉROK te llama para confirmar la visita.']
+    : ['Eliges el equipo y describes la falla.', 'Se abre WhatsApp con la ficha de visita preparada.', 'Tú decides cuándo enviar el mensaje.', 'Coordinamos la visita contigo por teléfono o WhatsApp.'];
+  return `<section class="article wrap"><h2>¿Qué cubre ${minuscula(s.titulo)} a domicilio en Osorno?</h2><p class="aeo-answer">${esc(serviceAnswer(data, s))}</p><h2>Cómo funciona la visita</h2><ol>${pasos.map(paso => `<li>${paso}</li>`).join('')}</ol><p><strong>Horario:</strong> ${hours(data.general)}.<br><strong>Cobertura:</strong> Osorno y sectores de la Región de Los Lagos. <a href="/cobertura/">Revisa la cobertura a domicilio</a>.</p>${link(serviceMessage(data, s), data.agenda ? 'Agendar visita' : 'Coordinar por WhatsApp')}</section>`;
 };
 
 export function navigation(data, path) {
@@ -75,7 +116,7 @@ export function footer(data, path) {
   const g = data.general;
   const cierre = library('cierre');
   const note = 'Osorno, Región de Los Lagos';
-  return `<section class="closing noche">${path === '/agendar/' ? '' : `<div class="closing-hero">${cierre ? `<img class="closing-photo parallax" src="${cierre}" alt="" width="1440" height="960" loading="lazy" decoding="async" data-source="library-commons">` : ''}<div class="wrap"><h2 data-reveal>¿Tu equipo falló?<br>Vamos a revisarlo.</h2><div class="closing-actions">${agendarVisita(data, path)}${link(`tel:${g.telefono}`, 'Llamar', 'outline')}</div></div></div>`}<div class="wrap"><footer class="footer"><a class="logo logo-grande" href="/" aria-label="ZÉROK, inicio">${logo()}</a><p>Refrigeración &amp;<br>Climatización Profesional</p><div><a href="tel:${g.telefono}">${g.telefonoVisible}</a><p>${hours(g)}<br>Osorno y sectores de Los Lagos</p></div><div><a href="${g.instagram}" rel="noopener noreferrer" target="_blank">Instagram</a><a href="/contacto/">Contacto</a><a href="/privacidad/">Privacidad</a><a href="/creditos/">Créditos</a></div></footer><div class="footer-bottom"><span>© ${new Date().getFullYear()} ZÉROK</span><span>${note}</span><a href="/admin/">Administración</a></div></div></section><aside class="contact-bar" aria-label="Contacto rápido">${agendarVisita(data, path)}${link(`tel:${g.telefono}`, 'Llamar', 'outline')}</aside>`;
+  return `<section class="closing noche">${path === '/agendar/' ? '' : `<div class="closing-hero">${cierre ? `<img class="closing-photo parallax" src="${cierre}" alt="" width="1440" height="960" loading="lazy" decoding="async" data-source="library-commons">` : ''}<div class="wrap"><h2 data-reveal>¿Tu equipo falló?<br>Vamos a revisarlo.</h2><div class="closing-actions">${agendarVisita(data, path)}${link(`tel:${g.telefono}`, 'Llamar', 'outline')}</div></div></div>`}<div class="wrap"><footer class="footer"><a class="logo logo-grande" href="/" aria-label="ZÉROK, inicio">${logo()}</a><p>Refrigeración &amp;<br>Climatización Profesional</p><div><a href="tel:${g.telefono}">${g.telefonoVisible}</a><p>${hours(g)}<br>Osorno y sectores de Los Lagos</p></div><div><a href="${g.instagram}" rel="noopener noreferrer" target="_blank">Instagram</a><a href="/contacto/">Contacto</a><a href="/fallas/">Fallas</a><a href="/cobertura/">Cobertura</a><a href="/preguntas-frecuentes/">Preguntas frecuentes</a><a href="/privacidad/">Privacidad</a><a href="/creditos/">Créditos</a></div></footer><div class="footer-bottom"><span>© ${new Date().getFullYear()} ZÉROK</span><span>${note}</span><a href="/admin/">Administración</a></div></div></section><aside class="contact-bar" aria-label="Contacto rápido">${agendarVisita(data, path)}${link(`tel:${g.telefono}`, 'Llamar', 'outline')}</aside>`;
 }
 
 export const equipment = [['Refrigerador', 'refrigerador'], ['Vitrina o conservador', '/img/trabajos/servicio-vitrinas.webp'], ['Aire acondicionado', 'aire'], ['Aire acondicionado de auto', '/img/trabajos/selector-auto.webp'], ['Lavadora o secadora', 'lavadora'], ['Calefón o calefacción', 'calefon'], ['Equipo comercial', '/img/trabajos/antes/sierra-despues.webp'], ['Otro equipo', 'manometros']];
@@ -101,8 +142,8 @@ export function selector(data) {
   return `<form class="message-form" data-message data-solicitud="${on ? 'agenda' : 'whatsapp'}" data-whatsapp="${g.whatsapp}"${on ? ' method="post" action="/agendar/preparar/" data-native-submit' : ''} data-sintomas="${esc(JSON.stringify(sintomas))}"><div class="message-result noche ficha"><div class="ficha-head"><span class="mono">Ficha de visita</span><span class="ficha-estado mono" data-ficha-estado aria-hidden="true"></span></div><div class="ficha-cuerpo"><fieldset class="ficha-fila paso" data-paso="equipo"><legend class="ficha-pregunta">¿Qué equipo es?</legend><div class="equipo-grid">${equipment.map(([name, foto], index) => `<label class="equipment-option"><input${off} type="radio" name="equipo" value="${esc(name)}" aria-label="${esc(name)}" ${index === 0 ? 'checked' : ''}${on ? ' required' : ''}><span>${photo(foto.startsWith('/') ? foto : library(foto), '')}<b><span class="nombre-largo">${esc(name)}</span><span class="nombre-corto">${esc(corto[name] || name)}</span></b></span></label>`).join('')}</div></fieldset><fieldset class="ficha-fila sintomas paso" data-paso="falla"><legend class="ficha-pregunta">¿Qué le pasa?</legend><div class="sintoma-lista" data-sintomas-lista></div><label class="problem-field"><span class="sr-only">Cuéntanos lo que ves</span><textarea${off} name="problema" rows="2" maxlength="600"${on ? ' required' : ''} placeholder="Por ejemplo: no enfría o hace un ruido extraño."></textarea></label></fieldset><div class="ficha-accion"><label class="ficha-fila sector-field paso" data-paso="sector"><span class="ficha-pregunta">¿En qué sector o comuna estás?</span><input${off} name="sector" autocomplete="address-level2" maxlength="80"${on ? ' required' : ''}></label><div class="ficha-termo" aria-hidden="true"><div class="ficha-termo-barra"><i data-ficha-termo></i></div><div class="ficha-termo-ejes mono"><span>Falla</span><span>Visita</span></div></div><span class="sr-only" aria-live="polite" data-anuncio></span>  <p class="message-note">${on ? 'Siguiente: eliges el día y el bloque de horario que te acomode; igualmente te llamaremos para confirmar.' : 'Se abrirá WhatsApp con la ficha escrita. Tú decides cuándo enviarla.'}</p><button${off} class="button primary" type="submit"><span>${on ? 'Elegir día y hora' : 'Enviar por WhatsApp'}</span>${arrow}</button>${on ? `<a class="button text-button ficha-wa" href="${wa(g)}" data-message-wa>${icon('whatsapp')}<span>Prefiero WhatsApp</span></a>` : ''}<p class="form-error" role="alert" hidden></p></div></div></div>${on ? '' : `<noscript><p>Para contactarnos, ${agendarVisita(data)}. También puedes llamar al ${link(`tel:${g.telefono}`, g.telefonoVisible, 'text-button')}.</p></noscript>`}</form>`;
 }
 
-function coverage(g) {
-  return `<section id="cobertura" class="coverage section wrap" data-visible><div class="coverage-copy"><h2 data-reveal>De Osorno<br>a tu domicilio.</h2><p>Osorno y sectores de la Región de Los Lagos. Si estás fuera de la ciudad, pregúntanos por tu sector.</p><ul class="sectors" aria-label="Sectores confirmados">${g.cobertura.map((s, i) => `<li style="--i:${i}">${esc(s)}</li>`).join('')}</ul>${link('/contacto/', 'Consultar cobertura', 'text-button')}</div><figure class="coverage-map" data-visible><img src="/img/mapa-osorno.webp" alt="Mapa de Osorno y sus alrededores" width="1200" height="750" loading="lazy" decoding="async" data-source="openstreetmap"><span class="map-pin" aria-hidden="true"></span><figcaption><span class="map-label mono">Osorno, Los Lagos</span><a class="map-credit mono" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap</a></figcaption></figure></section>`;
+function coverage(g, detalle = false) {
+  return `<section id="cobertura" class="coverage section wrap" data-visible><div class="coverage-copy"><h2 data-reveal>De Osorno<br>a tu domicilio.</h2><p>Osorno y sectores de la Región de Los Lagos. Si estás fuera de la ciudad, pregúntanos por tu sector.</p><ul class="sectors" aria-label="Sectores confirmados">${g.cobertura.map((s, i) => `<li style="--i:${i}">${esc(s)}</li>`).join('')}</ul>${link(detalle ? '/contacto/' : '/cobertura/', detalle ? 'Consultar cobertura de tu sector' : 'Cobertura a domicilio en Osorno y Los Lagos', 'text-button')}</div><figure class="coverage-map" data-visible><img src="/img/mapa-osorno.webp" alt="Mapa de Osorno y sus alrededores" width="1200" height="750" loading="lazy" decoding="async" data-source="openstreetmap"><span class="map-pin" aria-hidden="true"></span><figcaption><span class="map-label mono">Osorno, Los Lagos</span><a class="map-credit mono" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap</a></figcaption></figure></section>`;
 }
 
 export function productList(items, g) {
@@ -114,7 +155,7 @@ const blogList = posts => `<div class="blog-list">${posts.map(p => `<article><a 
 // One index for every width: rows open in place; from 1024 px a sticky stage beside the list shows the photo of the row in use.
 const serviceMenu = data => {
   const inicial = Math.max(0, data.servicios.findIndex(s => fotoDe(s)));
-  return `<div class="service-menu wrap" data-visible><div class="service-list">${data.servicios.map((s, i) => `<details class="service-item" name="servicios-movil" style="--i:${i}"><summary><span class="service-item-num mono">${pad(i + 1)}</span><h3 class="service-item-title">${esc(s.titulo)}</h3><span class="service-item-plus" aria-hidden="true"></span></summary><div class="service-item-body"><div class="service-item-content">${fotoDe(s) ? `<figure class="service-item-media">${photo(fotoDe(s), altOf(fotoDe(s), s.titulo), 'service-photo')}</figure>` : ''}<div><p>${esc(s.resumen)}</p><div class="service-actions">${link(serviceMessage(data, s), 'Agendar visita')}${link(`/servicios/#${s.id}`, 'Ver servicio', 'text-button')}</div></div></div></div></details>`).join('')}</div><div class="service-stage" data-stage style="--p:${(inicial + 1) / Math.max(1, data.servicios.length)}">${data.servicios.map((s, i) => `<figure class="stage-slide${fotoDe(s) ? '' : ' is-plate'}${i === inicial ? ' is-active' : ''}">${fotoDe(s) ? photo(fotoDe(s), altOf(fotoDe(s), s.titulo), 'stage-photo') : ''}<figcaption class="mono" aria-hidden="true"><b>${pad(i + 1)}</b><span>/ ${pad(data.servicios.length)}</span></figcaption></figure>`).join('')}</div></div>`;
+  return `<div class="service-menu wrap" data-visible><div class="service-list">${data.servicios.map((s, i) => `<details class="service-item" name="servicios-movil" style="--i:${i}"><summary><span class="service-item-num mono">${pad(i + 1)}</span><h3 class="service-item-title">${esc(s.titulo)}</h3><span class="service-item-plus" aria-hidden="true"></span></summary><div class="service-item-body"><div class="service-item-content">${fotoDe(s) ? `<figure class="service-item-media">${photo(fotoDe(s), altOf(fotoDe(s), s.titulo), 'service-photo')}</figure>` : ''}<div><p>${esc(s.resumen)}</p><div class="service-actions">${link(serviceMessage(data, s), 'Agendar visita')}${link(`/servicios/${s.id}/`, `${s.titulo} en Osorno`, 'text-button')}</div></div></div></div></details>`).join('')}</div><div class="service-stage" data-stage style="--p:${(inicial + 1) / Math.max(1, data.servicios.length)}">${data.servicios.map((s, i) => `<figure class="stage-slide${fotoDe(s) ? '' : ' is-plate'}${i === inicial ? ' is-active' : ''}">${fotoDe(s) ? photo(fotoDe(s), altOf(fotoDe(s), s.titulo), 'stage-photo') : ''}<figcaption class="mono" aria-hidden="true"><b>${pad(i + 1)}</b><span>/ ${pad(data.servicios.length)}</span></figcaption></figure>`).join('')}</div></div>`;
 };
 
 export function home(data) {
@@ -216,6 +257,38 @@ export function agendaLista(data, dia, hora) {
   return { title: 'Solicitud recibida | ZÉROK', description: 'Recibimos tu solicitud de visita técnica.', noindex: true, html: `<div class="agenda-listo wrap section"><span class="listo-simbolo" aria-hidden="true"><svg width="120" height="121" focusable="false"><use href="/img/logo.svg#simbolo"/></svg></span><h1>Recibimos tu solicitud.</h1><ol class="listo-pasos"><li><b aria-hidden="true">1</b>Recibimos tu solicitud${cuando ? ` para el ${cuando}` : ''}${bloque ? ` de ${bloque}` : ''}.</li><li><b aria-hidden="true">2</b>Igualmente te llamaremos al número que dejaste para confirmar tu visita.</li><li><b aria-hidden="true">3</b>Visitamos tu casa o negocio.</li></ol><p class="listo-urgente">¿Es urgente?</p><div class="hero-actions">${link(`tel:${g.telefono}`, 'Llamar')}${link(wa(g, fotos), 'Mandar fotos del equipo', 'outline')}${icsParams ? `<a class="button outline" href="/agendar/calendario.ics?${icsParams}">Guardar en calendario</a>` : ''}${link('/', 'Volver al inicio', 'text-button')}</div></div>` };
 }
 
+const faultAnswer = (data, falla) => `ZÉROK atiende ${minuscula(falla.titulo)} a domicilio en Osorno y sectores de la Región de Los Lagos. Al agendar, indica qué equipo presenta la falla y describe lo que observas. La atención es ${hoursText(data.general)}. Después eliges un día y bloque disponible para la visita.`;
+const faultHubAnswer = fallas => `ZÉROK atiende ${listaTexto(fallas.map(f => minuscula(f.titulo)))} a domicilio en Osorno y sectores de la Región de Los Lagos. Elige la falla para ver los servicios relacionados, preparar los datos del equipo y solicitar una visita en el horario publicado.`;
+const coverageAnswer = g => `ZÉROK realiza servicio técnico a domicilio en Osorno y sectores de la Región de Los Lagos. Si estás fuera de la ciudad, puedes consultar tu sector antes de agendar. La atención es ${hoursText(g)}. En esta página puedes revisar los servicios disponibles y solicitar tu visita.`;
+const serviceLinks = servicios => `<ul>${servicios.map(s => `<li><a href="/servicios/${s.id}/"><strong>${esc(s.titulo)} en Osorno</strong></a><p>${esc(s.resumen)}</p></li>`).join('')}</ul>`;
+const faqItems = data => {
+  const fallas = fallasActivas(data);
+  return [
+    {
+      pregunta: '¿Atienden a domicilio en Osorno?',
+      respuesta: 'ZÉROK realiza servicio técnico a domicilio en Osorno y sectores de la Región de Los Lagos. No publicamos una dirección de atención porque vamos al lugar donde está tu equipo. Si estás fuera de la ciudad, indica tu sector o comuna al solicitar la visita para consultar la cobertura.'
+    },
+    {
+      pregunta: '¿Qué días y horarios atienden?',
+      respuesta: `La atención es ${hoursText(data.general)}. El domingo no hay atención. Al agendar en línea puedes elegir uno de los días disponibles y un bloque de una hora. ZÉROK te llama después para confirmar la visita solicitada.`
+    },
+    {
+      pregunta: '¿Qué equipos y servicios revisan?',
+      respuesta: `ZÉROK atiende ${listaTexto(data.servicios.map(s => minuscula(s.titulo)))}. Revisa cada servicio para conocer los equipos incluidos y sus fallas declaradas. Después puedes agendar una visita a domicilio en Osorno y sectores de la Región de Los Lagos.`
+    },
+    {
+      pregunta: '¿Qué fallas atienden?',
+      respuesta: `ZÉROK atiende ${listaTexto(fallas.map(f => minuscula(f.titulo)))}. La relación entre fallas y servicios se construye con lo declarado para cada equipo. Entra a la falla que observas para revisar los servicios correspondientes y preparar la descripción antes de agendar tu visita a domicilio.`
+    },
+    {
+      pregunta: '¿Cómo solicito una visita técnica?',
+      respuesta: data.agenda
+        ? 'Entra a Agendar, elige el equipo y describe la falla. Después selecciona un día disponible y un bloque de una hora, completa la dirección, el sector, tu nombre y tu teléfono, y envía la solicitud. ZÉROK te llama para confirmar la visita. El servicio se realiza a domicilio en Osorno y sectores de la Región de Los Lagos.'
+        : 'Elige el equipo en el formulario de contacto y describe la falla. Se abrirá WhatsApp con la ficha preparada y tú decides cuándo enviarla. También puedes llamar a ZÉROK para coordinar. El servicio se realiza a domicilio en Osorno y sectores de la Región de Los Lagos, de lunes a sábado.'
+    }
+  ];
+};
+
 export function page(data, path) {
   const g = data.general;
   if (path === '/') return { title: 'Servicio técnico de refrigeración en Osorno | ZÉROK', description: 'Refrigeración, aire acondicionado y línea blanca a domicilio en Osorno y Los Lagos. Agenda tu visita con ZÉROK.', html: home(data) };
@@ -229,7 +302,43 @@ export function page(data, path) {
     const otros = data.servicios.filter(s => s !== servicio);
     return {
       title: `${servicio.titulo} en Osorno | ZÉROK`, description: `${servicio.resumen} Servicio técnico a domicilio en Osorno y Los Lagos. Agenda tu visita con ZÉROK.`, servicio,
-      html: `${heading(`${servicio.titulo}.`, 'A domicilio en Osorno y sectores de Los Lagos.', photo(fotoDe(servicio), altOf(fotoDe(servicio), servicio.titulo), 'page-photo foto-revela'))}<div class="wrap service-details">${serviceSection(data, servicio, true)}</div><nav class="service-index" aria-label="Otros servicios"><div class="wrap">${otros.map(s => `<a href="/servicios/${s.id}/">${esc(corto[s.id] || s.titulo)}</a>`).join('')}</div></nav>`
+      html: `${heading(`${servicio.titulo}.`, 'A domicilio en Osorno y sectores de Los Lagos.', photo(fotoDe(servicio), altOf(fotoDe(servicio), servicio.titulo), 'page-photo foto-revela'))}<div class="wrap service-details">${serviceSection(data, servicio, true)}</div>${serviceDetail(data, servicio)}<nav class="service-index" aria-label="Otros servicios"><div class="wrap">${otros.map(s => `<a href="/servicios/${s.id}/">${esc(s.titulo)} en Osorno</a>`).join('')}</div></nav>`
+    };
+  }
+  if (path === '/fallas/' && fallasActivas(data).length) {
+    const fallas = fallasActivas(data);
+    return {
+      title: 'Fallas que atendemos en Osorno | ZÉROK',
+      description: 'Fugas de gas, cambio de motores, problemas de enfriamiento y ruidos extraños. Servicio técnico a domicilio en Osorno.',
+      migas: [{ name: 'Fallas', path: '/fallas/' }],
+      html: `${heading('Fallas que atendemos.', 'Identifica lo que le pasa a tu equipo y revisa los servicios relacionados.')}<article class="article wrap"><h2>¿Qué fallas revisa ZÉROK a domicilio?</h2><p class="aeo-answer">${esc(faultHubAnswer(fallas))}</p><ul>${fallas.map(f => `<li><a href="/fallas/${f.id}/"><strong>${esc(f.titulo)} en Osorno</strong></a><p>Servicios relacionados: ${esc(listaTexto(f.servicios.map(s => s.titulo)))}.</p></li>`).join('')}</ul></article>`
+    };
+  }
+  const falla = fallasActivas(data).find(f => path === `/fallas/${f.id}/`);
+  if (falla) {
+    const respuesta = faultAnswer(data, falla);
+    return {
+      title: `${falla.titulo} en Osorno | ZÉROK`,
+      description: `Atención de ${minuscula(falla.titulo)} a domicilio en Osorno y sectores de Los Lagos. Revisa los servicios y agenda tu visita.`,
+      servicio: { titulo: `Atención de ${minuscula(falla.titulo)}`, resumen: respuesta },
+      migas: [{ name: 'Fallas', path: '/fallas/' }, { name: falla.titulo, path: `/fallas/${falla.id}/` }],
+      html: `${heading(`${falla.titulo}.`, 'Servicio técnico a domicilio en Osorno y sectores de Los Lagos.')}<article class="article wrap"><h2>¿Atienden ${minuscula(falla.titulo)} a domicilio?</h2><p class="aeo-answer">${esc(respuesta)}</p><h2>Servicios que atienden esta falla</h2>${serviceLinks(falla.servicios)}<h2>Qué datos preparar para agendar</h2><ul><li>Qué equipo presenta la falla y qué observas.</li><li>La dirección y el sector o comuna donde está el equipo.</li><li>Tu nombre y teléfono de contacto.</li><li>Un día disponible y un bloque de 1 hora para solicitar la visita.</li></ul><p><strong>Horario:</strong> ${hours(data.general)}.<br><strong>Cobertura:</strong> Osorno y sectores de la Región de Los Lagos.</p>${agendarVisita(data, path)}</article>`
+    };
+  }
+  if (path === '/cobertura/') return {
+    title: 'Cobertura a domicilio en Osorno y Los Lagos | ZÉROK',
+    description: 'Servicio técnico a domicilio en Osorno y sectores de la Región de Los Lagos. Revisa horario, servicios y cómo agendar.',
+    migas: [{ name: 'Cobertura', path: '/cobertura/' }],
+    html: `${heading('Cobertura a domicilio.', 'Osorno y sectores de la Región de Los Lagos.')}<article class="article wrap"><h2>¿Dónde atiende ZÉROK?</h2><p class="aeo-answer">${esc(coverageAnswer(g))}</p></article>${coverage(g, true)}<article class="article wrap"><h2>Horario de atención</h2><p>${hours(g)}.<br>Domingo cerrado.</p><h2>Servicios disponibles a domicilio</h2>${serviceLinks(data.servicios)}<h2>Cómo solicitar una visita</h2><ol><li>Elige el servicio y el equipo que necesitas revisar.</li><li>Describe la falla e indica tu sector o comuna.</li><li>Solicita un día y bloque horario en la agenda en línea.</li><li>ZÉROK te llama para confirmar la visita.</li></ol>${agendarVisita(data, path)}</article>`
+  };
+  if (path === '/preguntas-frecuentes/') {
+    const faq = faqItems(data);
+    return {
+      title: 'Preguntas frecuentes sobre servicio técnico | ZÉROK',
+      description: 'Cobertura, horario, equipos, fallas y solicitud de visitas técnicas a domicilio en Osorno y sectores de Los Lagos.',
+      faq,
+      migas: [{ name: 'Preguntas frecuentes', path: '/preguntas-frecuentes/' }],
+      html: `${heading('Preguntas frecuentes.', 'Respuestas sobre el servicio técnico a domicilio y la solicitud de visitas.')}<section class="section wrap faq">${faq.map(p => `<details><summary>${esc(p.pregunta)}<span aria-hidden="true">+</span></summary><p class="aeo-answer">${esc(p.respuesta)}</p></details>`).join('')}</section>`
     };
   }
   if (path === '/contacto/') return {
@@ -263,27 +372,49 @@ export function structured(data, rendered, canonical) {
     image: data.trabajos.length ? data.trabajos.slice(0, 3).map(p => new URL(p.foto, origen).href) : new URL('/img/logo.png', origen).href,
     address: { '@type': 'PostalAddress', addressLocality: 'Osorno', addressRegion: 'Los Lagos', addressCountry: 'CL' },
     geo: { '@type': 'GeoCoordinates', latitude: -40.5740, longitude: -73.1335 },
-    areaServed: g.cobertura.map(name => ({ '@type': 'Place', name })),
+    areaServed: areaServed(g),
     contactPoint: { '@type': 'ContactPoint', telephone: g.telefono, contactType: 'customer service', availableLanguage: 'Spanish', areaServed: 'CL' },
     knowsAbout: [...data.servicios.map(s => s.titulo), 'Refrigeradores', 'Aire acondicionado', 'Lavadoras y secadoras', 'Calefones y calefacción', 'Equipos comerciales de refrigeración'],
-    hasOfferCatalog: { '@type': 'OfferCatalog', name: 'Servicios ZÉROK', itemListElement: data.servicios.map(s => ({ '@type': 'Offer', itemOffered: { '@type': 'Service', name: s.titulo, description: s.resumen, provider: negocio, areaServed: { '@type': 'Place', name: 'Osorno y sectores de Los Lagos' } } })) }
+    hasOfferCatalog: { '@type': 'OfferCatalog', name: 'Servicios ZÉROK', itemListElement: data.servicios.map(s => ({ '@type': 'Offer', itemOffered: { '@type': 'Service', name: s.titulo, description: s.resumen, provider: negocio, areaServed: areaServed(g) } })) }
   };
-  if (g.horarioConfirmado) business.openingHoursSpecification = [{ '@type': 'OpeningHoursSpecification', dayOfWeek: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'], opens: g.abre, closes: g.cierra }, { '@type': 'OpeningHoursSpecification', dayOfWeek: 'Saturday', opens: g.abre, closes: cierreSab(g) }];
+  const horario = openingHours(g);
+  if (horario.length) business.openingHoursSpecification = horario;
   if (data.agenda) business.potentialAction = { '@type': 'ReserveAction', name: 'Agendar visita técnica', target: { '@type': 'EntryPoint', urlTemplate: new URL('/agendar/', origen).href, actionPlatform: ['http://schema.org/DesktopWebPlatform', 'http://schema.org/MobileWebPlatform'] }, result: { '@type': 'Thing', name: 'Visita técnica a domicilio' } };
   const sitio = { '@context': 'https://schema.org', '@type': 'WebSite', '@id': `${origen}#sitio`, name: 'ZÉROK', alternateName: 'ZÉROK Refrigeración & Climatización Profesional', url: origen, inLanguage: 'es-CL', publisher: negocio };
   const list = [business, sitio];
   if (!rendered.status) list.push({ '@context': 'https://schema.org', '@type': 'WebPage', '@id': `${canonical}#pagina`, url: canonical, name: rendered.title, description: rendered.description, inLanguage: 'es-CL', isPartOf: { '@id': `${origen}#sitio` }, about: negocio });
-  if (rendered.servicio) list.push({ '@context': 'https://schema.org', '@type': 'Service', name: rendered.servicio.titulo, description: rendered.servicio.resumen, serviceType: rendered.servicio.titulo, provider: negocio, url: canonical, areaServed: { '@type': 'Place', name: 'Osorno y sectores de Los Lagos' }, offers: { '@type': 'Offer', availability: 'https://schema.org/InStock', url: canonical } });
+  if (rendered.servicio) list.push({
+    '@context': 'https://schema.org', '@type': 'Service', '@id': `${canonical}#servicio`,
+    name: rendered.servicio.titulo, description: rendered.servicio.resumen, serviceType: rendered.servicio.titulo,
+    provider: negocio, url: canonical, areaServed: areaServed(g),
+    ...(horario.length ? { openingHoursSpecification: horario } : {}),
+    offers: { '@type': 'Offer', availability: 'https://schema.org/InStock', url: canonical }
+  });
   if (rendered.post) list.push({ '@context': 'https://schema.org', '@type': 'BlogPosting', headline: rendered.post.titulo, description: rendered.post.extracto, datePublished: rendered.post.fecha, inLanguage: 'es-CL', author: negocio, publisher: negocio, isPartOf: { '@id': `${origen}#sitio` }, mainEntityOfPage: canonical, ...(rendered.post.foto ? { image: new URL(rendered.post.foto, origen).href } : {}) });
   if (new URL(canonical).pathname === '/' && data.faq.length) list.push({ '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: data.faq.map(p => ({ '@type': 'Question', name: p.pregunta, acceptedAnswer: { '@type': 'Answer', text: p.respuesta } })) });
-  if (new URL(canonical).pathname !== '/') list.push({ '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: [{ '@type': 'ListItem', position: 1, name: 'Inicio', item: origen }, { '@type': 'ListItem', position: 2, name: rendered.post?.titulo || rendered.title.split('|')[0].trim(), item: canonical }] });
+  if (rendered.faq?.length) list.push({ '@context': 'https://schema.org', '@type': 'FAQPage', '@id': `${canonical}#faq`, mainEntity: rendered.faq.map(p => ({ '@type': 'Question', name: p.pregunta, acceptedAnswer: { '@type': 'Answer', text: p.respuesta } })) });
+  if (new URL(canonical).pathname !== '/') {
+    const migas = rendered.migas || [{ name: rendered.post?.titulo || rendered.title.split('|')[0].trim(), path: new URL(canonical).pathname }];
+    list.push({ '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Inicio', item: origen },
+      ...migas.map((miga, i) => ({ '@type': 'ListItem', position: i + 2, name: miga.name, item: new URL(miga.path, origen).href }))
+    ] });
+  }
   return JSON.stringify(list).replace(/</g, '\\u003c');
 }
 
 // Documento para motores de IA (GEO): el negocio explicado en markdown, desde los datos reales del panel.
 export function llmsTxt(data, origen) {
   const g = data.general;
-  const paginas = [['Inicio', '/'], ['Servicios', '/servicios/'], ...data.servicios.map(s => [`Servicio: ${s.titulo}`, `/servicios/${s.id}/`]), ...(data.agenda ? [['Agendar visita técnica', '/agendar/']] : []), ['Contacto y cobertura', '/contacto/'], ...(data.productos.length ? [['Precios y productos', '/precios/']] : []), ...data.blog.map(p => [`Blog: ${p.titulo}`, `/blog/${p.slug}/`])];
+  const fallas = fallasActivas(data);
+  const paginas = [
+    ['Inicio', '/'], ['Servicios', '/servicios/'], ...data.servicios.map(s => [`Servicio: ${s.titulo}`, `/servicios/${s.id}/`]),
+    ...(fallas.length ? [['Fallas atendidas', '/fallas/'], ...fallas.map(f => [`Falla: ${f.titulo}`, `/fallas/${f.id}/`])] : []),
+    ['Cobertura a domicilio', '/cobertura/'], ['Preguntas frecuentes', '/preguntas-frecuentes/'],
+    ...(data.agenda ? [['Agendar visita técnica', '/agendar/']] : []), ['Contacto', '/contacto/'],
+    ...(data.productos.length ? [['Precios y productos', '/precios/']] : []), ...data.blog.map(p => [`Blog: ${p.titulo}`, `/blog/${p.slug}/`])
+  ];
+  const seccionFallas = fallas.length ? `## Fallas atendidas\n${fallas.map(f => `- ${f.titulo}: ${listaTexto(f.servicios.map(s => s.titulo))}`).join('\n')}\n\n` : '';
   return `# ZÉROK Refrigeración & Climatización Profesional
 
 > Servicio técnico de refrigeración y climatización a domicilio en Osorno y sectores de la Región de Los Lagos, Chile. Se solicita la visita en línea eligiendo día y bloque horario de 1 hora, y el técnico confirma por teléfono.
@@ -291,14 +422,14 @@ export function llmsTxt(data, origen) {
 ## Datos del negocio
 - Teléfono y WhatsApp: ${g.telefono}
 - Horario: ${g.horarioConfirmado ? `lunes a viernes, de ${g.abre} a ${g.cierra}; sábado, de ${g.abre} a ${cierreSab(g)}` : 'atención de lunes a sábado'}
-- Cobertura: ${g.cobertura.join(', ')}
+- Cobertura: ${g.cobertura.join(', ')} y sectores de la Región de Los Lagos
 - Instagram: ${g.instagram}
 ${data.agenda ? `- Agenda en línea: ${new URL('/agendar/', origen).href}` : ''}
 
 ## Servicios
 ${data.servicios.map(s => `- ${s.titulo}: ${s.resumen}`).join('\n')}
 
-## Páginas
+${seccionFallas}## Páginas
 ${paginas.map(([t, p]) => `- [${t}](${new URL(p, origen).href})`).join('\n')}
 `;
 }
